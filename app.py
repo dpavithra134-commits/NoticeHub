@@ -20,14 +20,17 @@ app.secret_key = os.environ.get(
 )
 
 app.config.update(
-    SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=False,  # Local HTTP development only
+    SESSION_COOKIE_SAMESITE="None",
+    SESSION_COOKIE_SECURE=True,
     SESSION_COOKIE_HTTPONLY=True
 )
 
 CORS(
     app,
-    origins=["http://127.0.0.1:5500"],
+    origins=[
+        "https://cerulean-pithivier-30c92c.netlify.app",
+        "http://127.0.0.1:5500"
+    ],
     supports_credentials=True
 )
 
@@ -43,10 +46,8 @@ GOOGLE_CLIENT_ID = (
 # =====================================================
 
 def get_db():
-
     connection = sqlite3.connect(DATABASE)
     connection.row_factory = sqlite3.Row
-
     return connection
 
 
@@ -59,10 +60,6 @@ def init_database():
     connection = get_db()
     cursor = connection.cursor()
 
-    # -------------------------------------------------
-    # OLD PROFILE TABLE - PRESERVED
-    # -------------------------------------------------
-
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS profile (
             id INTEGER PRIMARY KEY,
@@ -72,10 +69,6 @@ def init_database():
             image TEXT DEFAULT ''
         )
     """)
-
-    # -------------------------------------------------
-    # GOOGLE USERS TABLE
-    # -------------------------------------------------
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS users (
@@ -88,10 +81,6 @@ def init_database():
         )
     """)
 
-    # -------------------------------------------------
-    # NOTICES TABLE - PRESERVED
-    # -------------------------------------------------
-
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS notices (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -103,24 +92,15 @@ def init_database():
         )
     """)
 
-    # -------------------------------------------------
-    # DEFAULT PROFILE
-    # -------------------------------------------------
-
     cursor.execute("SELECT COUNT(*) FROM profile")
 
     if cursor.fetchone()[0] == 0:
-
         cursor.execute("""
             INSERT INTO profile
             (id, name, role, department, image)
             VALUES
             (1, 'Student', 'Student', '', '')
         """)
-
-    # -------------------------------------------------
-    # DEFAULT NOTICES
-    # -------------------------------------------------
 
     cursor.execute("SELECT COUNT(*) FROM notices")
 
@@ -174,6 +154,10 @@ def init_database():
     connection.close()
 
 
+# Initialize database for Render/Gunicorn also
+init_database()
+
+
 # =====================================================
 # LOGIN REQUIRED DECORATOR
 # =====================================================
@@ -184,7 +168,6 @@ def login_required(function):
     def wrapper(*args, **kwargs):
 
         if "google_sub" not in session:
-
             return jsonify({
                 "success": False,
                 "message": "Please login with Google first."
@@ -216,7 +199,6 @@ def get_logged_in_user():
     """, (google_sub,))
 
     user = cursor.fetchone()
-
     connection.close()
 
     return user
@@ -259,11 +241,9 @@ def home():
 def google_login():
 
     data = request.get_json(silent=True) or {}
-
     credential = data.get("credential")
 
     if not credential:
-
         return jsonify({
             "success": False,
             "message": "Google credential is missing."
@@ -271,21 +251,18 @@ def google_login():
 
     try:
 
-        # Verify Google's ID token on the server.
         user_info = id_token.verify_oauth2_token(
             credential,
             google_requests.Request(),
             GOOGLE_CLIENT_ID
         )
 
-        # Verify token issuer.
         if user_info.get("iss") not in [
             "accounts.google.com",
             "https://accounts.google.com"
         ]:
             raise ValueError("Invalid token issuer.")
 
-        # Accept only verified Google email addresses.
         if user_info.get("email_verified") is not True:
             return jsonify({
                 "success": False,
@@ -298,7 +275,6 @@ def google_login():
         picture = user_info.get("picture", "")
 
         if not google_sub or not email:
-
             return jsonify({
                 "success": False,
                 "message": "Google account details are incomplete."
@@ -307,7 +283,6 @@ def google_login():
         connection = get_db()
         cursor = connection.cursor()
 
-        # Each Google account has a unique stable ID.
         cursor.execute("""
             INSERT INTO users
             (google_sub, name, email, picture)
@@ -334,10 +309,8 @@ def google_login():
         """, (google_sub,))
 
         user = cursor.fetchone()
-
         connection.close()
 
-        # Create authenticated server session.
         session.clear()
         session["google_sub"] = google_sub
 
@@ -354,7 +327,7 @@ def google_login():
             "message": "Invalid or expired Google login token."
         }), 401
 
-    except Exception as error:
+    except Exception:
 
         app.logger.exception("Google login error")
 
@@ -375,7 +348,6 @@ def auth_me():
     user = get_logged_in_user()
 
     if user is None:
-
         session.clear()
 
         return jsonify({
@@ -415,7 +387,6 @@ def get_profile():
     user = get_logged_in_user()
 
     if user is None:
-
         return jsonify({
             "success": False,
             "message": "Profile not found."
@@ -438,7 +409,6 @@ def update_profile():
     data = request.get_json(silent=True)
 
     if not data:
-
         return jsonify({
             "success": False,
             "message": "No data received."
@@ -450,7 +420,6 @@ def update_profile():
     image = data.get("image", "")
 
     if not name:
-
         return jsonify({
             "success": False,
             "message": "Name cannot be empty."
@@ -486,7 +455,6 @@ def update_profile():
     """, (google_sub,))
 
     user = cursor.fetchone()
-
     connection.close()
 
     return jsonify({
@@ -518,10 +486,8 @@ def get_notices():
     notices = []
 
     for row in rows:
-
         notice = dict(row)
         notice["important"] = bool(notice["important"])
-
         notices.append(notice)
 
     return jsonify({
@@ -540,7 +506,6 @@ def add_notice():
     data = request.get_json(silent=True)
 
     if not data:
-
         return jsonify({
             "success": False,
             "message": "No notice data received."
@@ -553,7 +518,6 @@ def add_notice():
     important = data.get("important", False)
 
     if not title or not description or not notice_date:
-
         return jsonify({
             "success": False,
             "message": "Please fill all required fields."
@@ -614,7 +578,6 @@ def delete_notice(notice_id):
     connection.close()
 
     if deleted == 0:
-
         return jsonify({
             "success": False,
             "message": "Notice not found."
@@ -651,12 +614,10 @@ def get_notifications():
     notifications = []
 
     for row in rows:
-
         notification = dict(row)
         notification["important"] = bool(
             notification["important"]
         )
-
         notifications.append(notification)
 
     return jsonify({
@@ -702,23 +663,8 @@ def status():
 
 if __name__ == "__main__":
 
-    init_database()
-
-    print("")
-    print("======================================")
-    print("          NOTICEHUB BACKEND")
-    print("======================================")
-    print("")
-    print("Backend running at:")
-    print("http://127.0.0.1:5000")
-    print("")
-    print("Google authentication enabled")
-    print("Database: noticehub.db")
-    print("")
-    print("======================================")
-
     app.run(
-        host="127.0.0.1",
-        port=5000,
-        debug=True
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 5000)),
+        debug=False
     )
