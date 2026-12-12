@@ -1,0 +1,6 @@
+
+Flask
+Flask-Cors
+google-auth
+requests
+gunicorn
